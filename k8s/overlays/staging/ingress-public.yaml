@@ -9,8 +9,7 @@ spec:
     - hosts: [api-staging.swiftdrop.example.com]
       secretName: swiftdrop-gateway-tls
   rules:
-    - host: api-staging.swiftdrop.example.com
-      http:
+    - http:
         paths:
           - path: /api
             pathType: Prefix
