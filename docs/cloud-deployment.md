@@ -87,13 +87,18 @@ helm rollback swiftdrop <REVISION> -n swiftdrop-staging --wait --timeout 5m
 
 ## 5. Configure GitHub Actions CD (`infra-cd.yml`)
 
+`infra-cd.yml` deploys via `helm upgrade --install swiftdrop ./helm/swiftdrop` after pre-flight checking that the target Namespace and every external Secret referenced by the overlay exist. On failure, it captures sanitized rollout diagnostics (`scripts/kubernetes_diagnostics.py`) before rolling back to the previous deployed Helm revision (if one exists).
+
 In `SwiftDrop-Group09/swiftdrop-infra` GitHub repository settings:
 1. Create two Environments: `staging` and `production`.
 2. In each environment, add secrets:
    - `KUBECONFIG`: Contents of `/etc/rancher/k3s/k3s.yaml` with `127.0.0.1` replaced by the VM's public IP (ensure the kubeconfig identity has `secrets` CRUD RBAC in the target namespace for Helm release storage).
    - `GATEWAY_HEALTH_URL`: e.g. `http://api.swiftdrop.example.com/health` (or `http://<VM_PUBLIC_IP>/health` with Host header).
-3. **Automatic Staging CD**: In `SwiftDrop-Group09/swiftdrop-backend` secrets, add `INFRA_DISPATCH_TOKEN` (a fine-grained PAT with `Contents: Read` and `Actions: Write` / `Metadata: Read` on `swiftdrop-infra`) so pushing to `main` automatically dispatches `infra-cd.yml` to `staging`.
-4. **Manual / Production CD**: Run **Actions → Infra CD → Run workflow**, select `staging` or `production`, and enter the immutable image tag from `backend-images.yml` (e.g., `sha-99dbc98`).
+3. **Automatic Staging Dispatch CD**: In `SwiftDrop-Group09/swiftdrop-backend` secrets, add `INFRA_DISPATCH_TOKEN` (a fine-grained PAT with `Contents: Read` and `Actions: Write` / `Metadata: Read` on `swiftdrop-infra`) so pushing to `main` automatically dispatches `infra-cd.yml` to `staging`.
+4. **Automatic Git Tag CD (`swiftdrop-infra`)**: Pushing an annotated or lightweight Git tag on `swiftdrop-infra` triggers `infra-cd.yml` directly once matching GHCR backend images exist:
+   - `vX.Y.Z-staging` or `vX.Y-staging` (e.g. `git tag v1.2.0-staging && git push origin v1.2.0-staging`) → strips `-staging` and deploys image tag `v1.2.0` to **`staging`** (`swiftdrop-staging`).
+   - `vX.Y.Z` or `vX.Y` (e.g. `git tag v1.2.0 && git push origin v1.2.0`) → deploys image tag `v1.2.0` to **`production`** (`swiftdrop-prod`).
+5. **Manual CD**: Run **Actions → Infra CD → Run workflow**, select `staging` or `production`, and enter an immutable image tag from `backend-images.yml` (e.g. `sha-99dbc98` or `v1.2.0`).
 
 ---
 
