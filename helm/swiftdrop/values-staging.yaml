@@ -30,14 +30,20 @@ services:
       enabled: false
     config:
       ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
       DOTNET_ENVIRONMENT: Development
       Identity__Tokens__Issuer: https://identity.swiftdrop.invalid
       Identity__Browser__AllowedOrigins__0: https://swiftdropdelivery.vercel.app
+      Identity__Browser__AllowedOrigins__1: https://app.swiftdrop.example.com
+      Identity__Google__WebClientIds__0: 600343962704-t82h7laj691ebm5j2dt3uhv1bbhbt113.apps.googleusercontent.com
+      Identity__Google__AndroidClientIds__0: 600343962704-t82h7laj691ebm5j2dt3uhv1bbhbt113.apps.googleusercontent.com
 
   delivery:
     config:
       ASPNETCORE_ENVIRONMENT: Testing
       DOTNET_ENVIRONMENT: Testing
+      Broker__Host: rabbitmq
+      Broker__Username: delivery_bus
       Identity__Tokens__Issuer: https://identity.swiftdrop.invalid
       Identity__Tokens__AllowInsecureJwks: "true"
       MerchantIntegration__AllowInsecureTransport: "true"
@@ -57,8 +63,17 @@ services:
     brokerPasswordEnvName: Broker__Password
     config:
       Identity__Tokens__Issuer: https://identity.swiftdrop.invalid
+      Broker__Host: rabbitmq
+      Broker__Username: worker_bus
+      Delivery__BaseUrl: http://delivery-service:8080
+      Merchant__BaseUrl: http://merchant-service:8080
+      Notification__Broker__Host: null
+      Notification__Broker__Username: null
+      Notification__ServiceEndpoints__Delivery: null
+      Notification__ServiceEndpoints__Merchant: null
 
   gateway:
     config:
-      Web__Origin: https://swiftdropdelivery.vercel.app
-
+      Kestrel__Limits__MaxRequestHeaderFieldSize: "65536"
+      Kestrel__Limits__MaxRequestHeadersTotalSize: "131072"
+      Web__Origin: http://api-staging.swiftdrop.example.com
