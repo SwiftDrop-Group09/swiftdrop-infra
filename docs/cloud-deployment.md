@@ -1,6 +1,6 @@
 # Cloud Deployment Guide (OCI Always Free / AWS EC2 + K3s + Vercel)
 
-This guide covers provisioning a cloud-independent single-node K3s cluster on Ubuntu Linux (Oracle Cloud Always Free or AWS EC2) for SwiftDrop `staging` and `production` testing environments (HTTP-only ingress, no TLS).
+This guide covers provisioning a cloud-independent single-node K3s cluster on Ubuntu Linux (Oracle Cloud Always Free or AWS EC2) for SwiftDrop `staging` and `production` environments, along with Helm v3 deployment and rollback operations.
 
 ---
 
@@ -27,14 +27,20 @@ chmod +x scripts/k3s-bootstrap.sh
 sudo TRUSTED_CIDR="<YOUR_IP>/32" ./scripts/k3s-bootstrap.sh
 ```
 
-This installs K3s with `--disable=traefik`, deploys `ingress-nginx` as a `hostNetwork` DaemonSet on port `80` (no cloud load balancer cost), and creates `swiftdrop-staging` and `swiftdrop-prod` namespaces.
+This installs K3s with `--disable=traefik`, installs Helm 3, deploys `ingress-nginx` as a `hostNetwork` DaemonSet on port `80` (no cloud load balancer cost), and creates `swiftdrop-staging` and `swiftdrop-prod` namespaces.
 
 ---
 
-## 3. Provision Secrets (Neon PostgreSQL, RabbitMQ, GHCR)
+## 3. Provision External Secrets (Outside Helm)
+
+All credentials stay outside Helm `values*.yaml` and Git. Before deploying `helm/swiftdrop`, provision these Kubernetes Secrets in the target namespace:
+
+- Core app & broker secrets: `identity-secrets`, `delivery-secrets` (includes `MerchantIntegration__ServiceKey`), `merchant-secrets` (includes matching `Merchant__Orders__Delivery__ServiceKey`), `notifications-secrets`, `rabbitmq-secrets`, and `ghcr-pull-secret`.
+- Outbox relay & DB migration secrets (required when `outboxRelay.enabled=true` and `migrations.enabled=true`): `delivery-relay-secrets`, `identity-migration-secrets`, `delivery-migration-secrets`, `merchant-migration-secrets`, and `notifications-migration-secrets`.
+- Workload/signing secrets (when `services.identity.signingSecret.enabled=true` / `services.notificationWorker.workloadTokensSecret.enabled=true`): `identity-signing` and `notification-workload-tokens`.
 
 1. Create a read-only GitHub Personal Access Token (`read:packages` scope) for pulling images from GHCR.
-2. Copy the example env files in `k8s/secrets/*.env.example` to `k8s/secrets/*.env` (ignored by Git) and fill in your Neon PostgreSQL connection strings and RabbitMQ passwords.
+2. Copy the example env files in `k8s/secrets/*.env.example` to `k8s/secrets/*.env` (ignored by Git), fill in your Neon PostgreSQL connection strings, RabbitMQ passwords, and set the same 64-character hex gRPC key (`openssl rand -hex 32`) in both `Merchant__Orders__Delivery__ServiceKey` (`merchant.env`) and `MerchantIntegration__ServiceKey` (`delivery.env`).
 3. Run `create-secrets.sh` for the target namespace:
 
 ```sh
@@ -47,19 +53,51 @@ export GHCR_READ_TOKEN="<read-packages-pat>"
 
 ---
 
-## 4. Configure GitHub Actions CD (`infra-cd.yml`)
+## 4. Helm Deployment & Rollback (`helm/swiftdrop/`)
+
+Validate and inspect rendered manifests locally before deploying:
+
+```sh
+helm lint --strict ./helm/swiftdrop -f ./helm/swiftdrop/values-staging.yaml
+helm template swiftdrop ./helm/swiftdrop \
+  -n swiftdrop-staging \
+  -f ./helm/swiftdrop/values-staging.yaml \
+  --set-string global.imageTag=sha-58ceb54
+```
+
+Deploy or upgrade a release with an immutable SHA image tag:
+
+```sh
+helm upgrade --install swiftdrop ./helm/swiftdrop \
+  --namespace swiftdrop-staging \
+  -f ./helm/swiftdrop/values-staging.yaml \
+  --set-string global.imageTag=sha-58ceb54 \
+  --history-max 10 \
+  --wait --timeout 5m
+```
+
+Check release history or roll back to a previous healthy revision:
+
+```sh
+helm history swiftdrop -n swiftdrop-staging
+helm rollback swiftdrop <REVISION> -n swiftdrop-staging --wait --timeout 5m
+```
+
+---
+
+## 5. Configure GitHub Actions CD (`infra-cd.yml`)
 
 In `SwiftDrop-Group09/swiftdrop-infra` GitHub repository settings:
 1. Create two Environments: `staging` and `production`.
 2. In each environment, add secrets:
-   - `KUBECONFIG`: Contents of `/etc/rancher/k3s/k3s.yaml` with `127.0.0.1` replaced by the VM's public IP.
+   - `KUBECONFIG`: Contents of `/etc/rancher/k3s/k3s.yaml` with `127.0.0.1` replaced by the VM's public IP (ensure the kubeconfig identity has `secrets` CRUD RBAC in the target namespace for Helm release storage).
    - `GATEWAY_HEALTH_URL`: e.g. `http://api.swiftdrop.example.com/health` (or `http://<VM_PUBLIC_IP>/health` with Host header).
 3. **Automatic Staging CD**: In `SwiftDrop-Group09/swiftdrop-backend` secrets, add `INFRA_DISPATCH_TOKEN` (a fine-grained PAT with `Contents: Read` and `Actions: Write` / `Metadata: Read` on `swiftdrop-infra`) so pushing to `main` automatically dispatches `infra-cd.yml` to `staging`.
 4. **Manual / Production CD**: Run **Actions → Infra CD → Run workflow**, select `staging` or `production`, and enter the immutable image tag from `backend-images.yml` (e.g., `sha-99dbc98`).
 
 ---
 
-## 5. Frontend on Vercel
+## 6. Frontend on Vercel
 
 Connect `SwiftDrop-Group09/swiftdrop-frontend` to Vercel:
 - **Framework Preset**: Vite / React Router
@@ -68,10 +106,9 @@ Connect `SwiftDrop-Group09/swiftdrop-frontend` to Vercel:
 
 ---
 
-## 6. Lightweight Monitoring & Cost Control
+## 7. Lightweight Monitoring & Cost Control
 
 - **Workload & Pod Status**: `kubectl get pods -n swiftdrop-prod`
 - **Resource Utilization**: `kubectl top pods -n swiftdrop-prod` and `kubectl top nodes`
 - **Application Logs**: `kubectl logs -n swiftdrop-prod deployment/gateway --tail=100`
 - **Billing Alerts**: Enable budget alerts in OCI Billing / AWS Budgets to guard against accidental paid resource usage.
-

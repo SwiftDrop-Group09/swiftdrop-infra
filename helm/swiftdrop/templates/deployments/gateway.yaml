@@ -1,0 +1,58 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  labels:
+    {{- include "swiftdrop.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.services.gateway.replicas }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "swiftdrop.selectorLabels" (dict "app" "gateway") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "swiftdrop.podLabels" (dict "root" . "app" "gateway") | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmaps/gateway.yaml") . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: gateway
+          image: {{ include "swiftdrop.image" (dict "root" . "image" .Values.services.gateway.image) }}
+          imagePullPolicy: {{ include "swiftdrop.imagePullPolicy" (dict "root" . "image" .Values.services.gateway.image) }}
+          args: ["SwiftDrop.Gateway.dll"]
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: gateway-config
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.services.gateway.resources | nindent 12 }}
+

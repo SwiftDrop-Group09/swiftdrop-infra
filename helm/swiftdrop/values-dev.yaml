@@ -1,0 +1,20 @@
+# Local/dev overrides: local images do not require ghcr-pull-secret.
+global:
+  imagePrefix: "swiftdrop/"
+  imageTag: "local"
+  imagePullPolicy: IfNotPresent
+  imagePullSecrets: []
+
+web:
+  enabled: true
+
+ingress:
+  host: swiftdrop.local
+  exposeGraphql: true
+  exposeHealth: false
+  tls:
+    enabled: true
+    hosts:
+      - swiftdrop.local
+    secretName: swiftdrop-local-tls
+

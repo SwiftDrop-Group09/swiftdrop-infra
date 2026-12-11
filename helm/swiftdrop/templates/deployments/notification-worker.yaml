@@ -1,0 +1,87 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notification-worker
+  labels:
+    {{- include "swiftdrop.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.services.notificationWorker.replicas }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "swiftdrop.selectorLabels" (dict "app" "notification-worker") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "swiftdrop.podLabels" (dict "root" . "app" "notification-worker") | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmaps/notifications.yaml") . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.services.notificationWorker.workloadTokensSecret.enabled }}
+      securityContext:
+        fsGroup: 1654
+      volumes:
+        - name: workload-tokens
+          secret:
+            secretName: {{ .Values.secrets.notificationWorkloadTokens }}
+            defaultMode: 288
+      {{- end }}
+      containers:
+        - name: worker
+          image: {{ include "swiftdrop.image" (dict "root" . "image" .Values.services.notificationWorker.image) }}
+          imagePullPolicy: {{ include "swiftdrop.imagePullPolicy" (dict "root" . "image" .Values.services.notificationWorker.image) }}
+          args: ["SwiftDrop.Notification.Worker.dll"]
+          {{- if .Values.services.notificationWorker.workloadTokensSecret.enabled }}
+          volumeMounts:
+            - name: workload-tokens
+              mountPath: /run/workload-tokens
+              readOnly: true
+          {{- end }}
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: health
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: notifications-config
+            - secretRef:
+                name: {{ .Values.secrets.notifications }}
+          env:
+            {{- if .Values.services.notificationWorker.workloadTokensSecret.enabled }}
+            - name: Notification__ServiceTokenFiles__Delivery
+              value: /run/workload-tokens/delivery.jwt
+            - name: Notification__ServiceTokenFiles__Merchant
+              value: /run/workload-tokens/merchant.jwt
+            {{- end }}
+            - name: {{ .Values.services.notificationWorker.brokerPasswordEnvName }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.rabbitmq }}
+                  key: WORKER_BROKER_PASSWORD
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: health
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: health
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.services.notificationWorker.resources | nindent 12 }}
+

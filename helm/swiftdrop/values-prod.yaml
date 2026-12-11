@@ -1,0 +1,42 @@
+# Production overrides (immutable SHA/SemVer tags supplied via --set-string global.imageTag=...).
+global:
+  imagePrefix: "ghcr.io/swiftdrop-group09/swiftdrop-"
+  imageTag: "latest"
+  imagePullPolicy: IfNotPresent
+
+web:
+  enabled: false
+
+ingress:
+  host: api.swiftdrop.example.com
+  sslRedirect: true
+  exposeGraphql: false
+  exposeHealth: true
+  tls:
+    enabled: true
+    hosts:
+      - api.swiftdrop.example.com
+    secretName: swiftdrop-gateway-tls
+
+services:
+  identity:
+    config:
+      Identity__Tokens__Issuer: https://api.swiftdrop.example.com
+      Identity__Browser__AllowedOrigins__0: https://swiftdropdelivery.vercel.app
+
+  delivery:
+    config:
+      Identity__Tokens__Issuer: https://api.swiftdrop.example.com
+
+  merchant:
+    config:
+      Identity__Tokens__Issuer: https://api.swiftdrop.example.com
+
+  notificationWorker:
+    config:
+      Identity__Tokens__Issuer: https://api.swiftdrop.example.com
+
+  gateway:
+    config:
+      Web__Origin: https://swiftdropdelivery.vercel.app
+
