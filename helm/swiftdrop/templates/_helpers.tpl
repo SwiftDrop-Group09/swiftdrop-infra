@@ -59,13 +59,16 @@ Expects dict: (dict "root" $ "image" .Values.services.identity.image)
 {{- end -}}
 
 {{/*
-Render sorted ConfigMap key-value pairs as quoted strings.
+Render sorted ConfigMap key-value pairs as quoted strings (omitting null overrides).
 Expects map: .Values.services.<name>.config
 */}}
 {{- define "swiftdrop.configMapData" -}}
 {{- $cfg := . -}}
 {{- range $key := keys $cfg | sortAlpha }}
-  {{ $key }}: {{ index $cfg $key | toString | quote }}
+  {{- $val := index $cfg $key }}
+  {{- if not (kindIs "invalid" $val) }}
+  {{ $key }}: {{ $val | toString | quote }}
+  {{- end }}
 {{- end }}
 {{- end -}}
 
