@@ -41,13 +41,13 @@ app: {{ .app }}
 {{- end -}}
 
 {{/*
-Render image reference with per-service tag override falling back to global.imageTag.
+Render image reference with per-service tag/repository override falling back to global.imagePrefix + global.imageTag.
 Expects dict: (dict "root" $ "image" .Values.services.identity.image)
 */}}
 {{- define "swiftdrop.image" -}}
-{{- $registry := .root.Values.global.registry -}}
 {{- $tag := .image.tag | default .root.Values.global.imageTag -}}
-{{- printf "%s/%s:%s" $registry .image.repository $tag -}}
+{{- $repo := .image.repository | default (printf "%s%s" .root.Values.global.imagePrefix .image.name) -}}
+{{- printf "%s:%s" $repo $tag -}}
 {{- end -}}
 
 {{/*
