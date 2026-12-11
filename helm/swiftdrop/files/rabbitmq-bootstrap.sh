@@ -30,3 +30,4 @@ rabbit_ctl set_permissions -p / worker_bus \
   '^(SwiftDrop\.Contracts\.V1:StatusChanged|notification-status.*)$' \
   '^(SwiftDrop\.Contracts\.V1:StatusChanged|notification-status.*)$' \
   '^(SwiftDrop\.Contracts\.V1:StatusChanged|notification-status.*)$'
+

@@ -7,3 +7,4 @@ metadata:
     {{- include "swiftdrop.labels" . | nindent 4 }}
 data:
   {{- include "swiftdrop.configMapData" .Values.services.notificationWorker.config }}
+

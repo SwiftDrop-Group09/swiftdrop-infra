@@ -39,3 +39,4 @@ services:
   gateway:
     config:
       Web__Origin: https://swiftdropdelivery.vercel.app
+

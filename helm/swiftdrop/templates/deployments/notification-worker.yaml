@@ -84,3 +84,4 @@ spec:
             periodSeconds: 20
           resources:
             {{- toYaml .Values.services.notificationWorker.resources | nindent 12 }}
+

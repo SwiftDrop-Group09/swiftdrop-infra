@@ -171,3 +171,4 @@ spec:
           resources:
             {{- toYaml .Values.migrations.resources | nindent 12 }}
 {{- end }}
+

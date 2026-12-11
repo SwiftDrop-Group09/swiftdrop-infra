@@ -31,3 +31,4 @@ Required pre-existing Secrets in '{{ .Release.Namespace }}' (managed outside Hel
 Verify rollout:
   kubectl get pods -n {{ .Release.Namespace }}
   helm history {{ .Release.Name }} -n {{ .Release.Namespace }}
+

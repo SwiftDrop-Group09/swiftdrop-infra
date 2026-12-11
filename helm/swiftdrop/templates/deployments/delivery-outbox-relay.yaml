@@ -64,3 +64,4 @@ spec:
           resources:
             {{- toYaml .Values.services.deliveryOutboxRelay.resources | nindent 12 }}
 {{- end }}
+

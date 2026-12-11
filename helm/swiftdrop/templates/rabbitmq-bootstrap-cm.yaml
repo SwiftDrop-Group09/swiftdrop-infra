@@ -7,3 +7,4 @@ metadata:
 data:
   bootstrap-users.sh: |
 {{ .Files.Get "files/rabbitmq-bootstrap.sh" | indent 4 }}
+

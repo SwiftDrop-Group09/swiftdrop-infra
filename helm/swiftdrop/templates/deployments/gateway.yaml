@@ -55,3 +55,4 @@ spec:
             periodSeconds: 20
           resources:
             {{- toYaml .Values.services.gateway.resources | nindent 12 }}
+

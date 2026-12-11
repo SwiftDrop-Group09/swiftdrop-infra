@@ -57,3 +57,4 @@ spec:
             periodSeconds: 20
           resources:
             {{- toYaml .Values.services.merchant.resources | nindent 12 }}
+
