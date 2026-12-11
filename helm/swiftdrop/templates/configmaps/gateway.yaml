@@ -1,0 +1,9 @@
+{{- include "swiftdrop.guardProductionSecurity" (dict "service" "gateway" "config" .Values.services.gateway.config) -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-config
+  labels:
+    {{- include "swiftdrop.labels" . | nindent 4 }}
+data:
+  {{- include "swiftdrop.configMapData" .Values.services.gateway.config }}

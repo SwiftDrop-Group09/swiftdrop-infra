@@ -1,0 +1,6 @@
+apiVersion: v2
+name: swiftdrop
+description: SwiftDrop microservices, RabbitMQ, YARP gateway, and NGINX ingress Helm chart
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
