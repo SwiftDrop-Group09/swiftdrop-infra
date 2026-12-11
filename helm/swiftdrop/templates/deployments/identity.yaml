@@ -1,0 +1,77 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: identity-service
+  labels:
+    {{- include "swiftdrop.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.services.identity.replicas }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "swiftdrop.selectorLabels" (dict "app" "identity-service") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "swiftdrop.podLabels" (dict "root" . "app" "identity-service") | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmaps/identity.yaml") . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.services.identity.signingSecret.enabled }}
+      securityContext:
+        fsGroup: 1654
+      volumes:
+        - name: identity-signing
+          secret:
+            secretName: {{ .Values.secrets.identitySigning }}
+            defaultMode: 288
+      {{- end }}
+      containers:
+        - name: identity
+          image: {{ include "swiftdrop.image" (dict "root" . "image" .Values.services.identity.image) }}
+          imagePullPolicy: {{ include "swiftdrop.imagePullPolicy" (dict "root" . "image" .Values.services.identity.image) }}
+          args: ["SwiftDrop.Identity.Api.dll"]
+          {{- if .Values.services.identity.signingSecret.enabled }}
+          volumeMounts:
+            - name: identity-signing
+              mountPath: /run/identity-signing
+              readOnly: true
+          env:
+            - name: Identity__Tokens__PrivateKeyPath
+              value: /run/identity-signing/signing.pem
+          {{- end }}
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: identity-config
+            - secretRef:
+                name: {{ .Values.secrets.identity }}
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.services.identity.resources | nindent 12 }}

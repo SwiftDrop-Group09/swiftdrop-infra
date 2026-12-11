@@ -1,0 +1,66 @@
+{{- if .Values.outboxRelay.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: delivery-outbox-relay
+  labels:
+    {{- include "swiftdrop.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.services.deliveryOutboxRelay.replicas }}
+  selector:
+    matchLabels:
+      {{- include "swiftdrop.selectorLabels" (dict "app" "delivery-outbox-relay") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "swiftdrop.podLabels" (dict "root" . "app" "delivery-outbox-relay") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: relay
+          image: {{ include "swiftdrop.image" (dict "root" . "image" .Values.services.deliveryOutboxRelay.image) }}
+          imagePullPolicy: {{ include "swiftdrop.imagePullPolicy" (dict "root" . "image" .Values.services.deliveryOutboxRelay.image) }}
+          args: ["SwiftDrop.Delivery.OutboxRelay.dll"]
+          env:
+            - name: ASPNETCORE_ENVIRONMENT
+              value: {{ .Values.services.deliveryOutboxRelay.environment | quote }}
+            - name: Kestrel__Endpoints__Http__Url
+              value: "http://0.0.0.0:8080"
+            - name: OutboxRelay__Broker__Host
+              value: rabbitmq
+            - name: OutboxRelay__Broker__Username
+              value: delivery_bus
+            - name: OutboxRelay__Broker__Password
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.rabbitmq }}
+                  key: DELIVERY_BROKER_PASSWORD
+            - name: ConnectionStrings__DeliveryDatabase
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.deliveryRelay }}
+                  key: ConnectionStrings__DeliveryDatabase
+          ports:
+            - name: health
+              containerPort: 8080
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: health
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: health
+            periodSeconds: 5
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.services.deliveryOutboxRelay.resources | nindent 12 }}
+{{- end }}
