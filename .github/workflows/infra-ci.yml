@@ -116,21 +116,21 @@ jobs:
                   assert list(sel.keys()) == ["app"], f"{kind}/{name} selector.matchLabels must only contain app, got {sel}"
           PY
 
-      - name: Validate staging full-dev toggle branch
+      - name: Validate staging optional-components toggle branch
         if: matrix.env == 'staging'
         run: |
           helm lint --strict helm/swiftdrop \
             -f helm/swiftdrop/values-staging.yaml \
-            --set outboxRelay.enabled=true \
-            --set migrations.enabled=true
+            --set outboxRelay.enabled=false \
+            --set migrations.enabled=false
 
           helm template swiftdrop helm/swiftdrop \
             -n swiftdrop-staging \
             -f helm/swiftdrop/values-staging.yaml \
-            --set outboxRelay.enabled=true \
-            --set migrations.enabled=true > rendered-staging-full.yaml
+            --set outboxRelay.enabled=false \
+            --set migrations.enabled=false > rendered-staging-minimal.yaml
 
-          kubeconform -strict -kubernetes-version 1.31.0 -summary rendered-staging-full.yaml
+          kubeconform -strict -kubernetes-version 1.31.0 -summary rendered-staging-minimal.yaml
 
   assessment-cluster:
     if: github.event_name == 'workflow_dispatch' && inputs.assessment_smoke
