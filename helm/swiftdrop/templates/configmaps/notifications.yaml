@@ -1,0 +1,10 @@
+{{- include "swiftdrop.guardProductionSecurity" (dict "service" "notification-worker" "config" .Values.services.notificationWorker.config) -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: notifications-config
+  labels:
+    {{- include "swiftdrop.labels" . | nindent 4 }}
+data:
+  {{- include "swiftdrop.configMapData" .Values.services.notificationWorker.config }}
+

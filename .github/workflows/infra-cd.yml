@@ -1,6 +1,13 @@
 name: Infra CD
 
 on:
+  push:
+    branches: [main]
+    tags:
+      - 'v*.*.*'
+      - 'v*.*'
+      - 'v*.*.*-staging'
+      - 'v*.*-staging'
   repository_dispatch:
     types: [backend-images-published]
   workflow_dispatch:
@@ -9,86 +16,282 @@ on:
         description: Target K3s environment
         required: true
         type: choice
+        default: staging
         options:
           - staging
           - production
       image_tag:
-        description: Immutable GHCR image tag (e.g., sha-a1b2c3d)
-        required: true
+        description: Immutable GHCR image tag (leave empty to keep currently deployed tag)
+        required: false
+        type: string
+      chart_version:
+        description: Optional GHCR OCI Helm chart version (defaults to ./helm/swiftdrop)
+        required: false
         type: string
 
 permissions:
   contents: read
+  packages: read
 
 jobs:
+  detect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      should_deploy: ${{ steps.check.outputs.should_deploy }}
+    steps:
+      - name: Checkout
+        if: github.event_name == 'push' && github.ref_type == 'branch'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check whether deployment should run
+        id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT_NAME" != "push" ] || [ "$REF_TYPE" = "tag" ]; then
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -z "$BEFORE_SHA" ] || [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if git diff --quiet "$BEFORE_SHA" "$HEAD_SHA" -- helm/; then
+            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+          fi
+
   deploy:
+    needs: detect
+    if: needs.detect.outputs.should_deploy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment: ${{ github.event_name == 'repository_dispatch' && (github.event.client_payload.environment || 'staging') || github.event.inputs.environment }}
+    environment: ${{ github.event_name == 'repository_dispatch' && (github.event.client_payload.environment || 'staging') || (github.event_name == 'workflow_dispatch' && (inputs.environment || 'staging') || 'staging') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set overlay, namespace & image tag
-        id: target
-        run: |
-          if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
-            TARGET_ENV="${{ github.event.client_payload.environment || 'staging' }}"
-            TAG="${{ github.event.client_payload.image_tag }}"
-          else
-            TARGET_ENV="${{ github.event.inputs.environment }}"
-            TAG="${{ github.event.inputs.image_tag }}"
-          fi
-
-          if ! printf '%s' "$TAG" | grep -Eq '^(sha-[0-9a-f]{7,40}|v?[0-9]+\.[0-9]+(\.[0-9]+)?)$'; then
-            printf 'Invalid image_tag "%s": expected sha-<hex> or v<semver>\n' "$TAG" >&2
-            exit 1
-          fi
-
-          if [ "$TARGET_ENV" = "production" ]; then
-            echo "overlay=prod" >> "$GITHUB_OUTPUT"
-            echo "namespace=swiftdrop-prod" >> "$GITHUB_OUTPUT"
-          else
-            echo "overlay=staging" >> "$GITHUB_OUTPUT"
-            echo "namespace=swiftdrop-staging" >> "$GITHUB_OUTPUT"
-          fi
-          echo "image_tag=$TAG" >> "$GITHUB_OUTPUT"
-
       - name: Set up kubectl
         uses: azure/setup-kubectl@v4
 
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+
       - name: Configure kubeconfig
+        env:
+          DEPLOY_KUBECONFIG: ${{ secrets.KUBECONFIG }}
         run: |
           mkdir -p "$HOME/.kube"
-          printf '%s\n' "${{ secrets.KUBECONFIG }}" > "$HOME/.kube/config"
+          printf '%s\n' "$DEPLOY_KUBECONFIG" > "$HOME/.kube/config"
           chmod 600 "$HOME/.kube/config"
 
-      - name: Pin immutable GHCR image tags
-        run: |
-          cd "k8s/overlays/${{ steps.target.outputs.overlay }}"
-          TAG="${{ steps.target.outputs.image_tag }}"
-          kubectl kustomize . >/dev/null
-          python3 -c '
-          import sys, re
-          tag = sys.argv[1]
-          path = sys.argv[2]
-          text = open(path).read()
-          text = re.sub(r"(newName: ghcr\.io/swiftdrop-group09/swiftdrop-[^\n]+\n\s+newTag: )[^\n]+", r"\g<1>" + tag, text)
-          open(path, "w").write(text)
-          ' "$TAG" kustomization.yaml
+      - name: Log in to GHCR for OCI Helm chart
+        if: github.event_name == 'workflow_dispatch' && inputs.chart_version != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_ACTOR: ${{ github.actor }}
+        run: printf '%s\n' "$GH_TOKEN" | helm registry login ghcr.io -u "$GH_ACTOR" --password-stdin
 
-      - name: Apply manifests
-        run: kubectl apply -k "k8s/overlays/${{ steps.target.outputs.overlay }}"
-
-      - name: Verify rollout status
+      - name: Resolve target environment, chart source & image tag
+        id: target
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          DISPATCH_ENV: ${{ github.event.client_payload.environment }}
+          DISPATCH_TAG: ${{ github.event.client_payload.image_tag }}
+          INPUT_ENV: ${{ inputs.environment }}
+          INPUT_TAG: ${{ inputs.image_tag }}
+          INPUT_CHART_VERSION: ${{ inputs.chart_version }}
         run: |
-          NS="${{ steps.target.outputs.namespace }}"
-          for dep in identity-service delivery-service merchant-service notification-worker gateway; do
-            kubectl rollout status "deployment/${dep}" -n "$NS" --timeout=180s
+          case "$EVENT_NAME" in
+            push)
+              TARGET_ENV="staging"
+              if [ "$REF_TYPE" = "tag" ]; then
+                TAG="${REF_NAME%-staging}"
+              else
+                TAG=""
+              fi
+              ;;
+            repository_dispatch)
+              TARGET_ENV="${DISPATCH_ENV:-staging}"
+              TAG="$DISPATCH_TAG"
+              ;;
+            workflow_dispatch)
+              TARGET_ENV="$INPUT_ENV"
+              TAG="$INPUT_TAG"
+              ;;
+            *)
+              printf 'Unsupported event: %s\n' "$EVENT_NAME" >&2
+              exit 1
+              ;;
+          esac
+
+          case "$TARGET_ENV" in
+            staging|production) ;;
+            *) printf 'Unsupported deployment environment\n' >&2; exit 1 ;;
+          esac
+
+          if [ "$TARGET_ENV" = "production" ]; then
+            OVERLAY="prod"
+            NAMESPACE="swiftdrop-prod"
+          else
+            OVERLAY="staging"
+            NAMESPACE="swiftdrop-staging"
+          fi
+
+          if [ -z "$TAG" ]; then
+            live_tag="$(helm get values swiftdrop -n "$NAMESPACE" -o json 2>/dev/null | python3 -c '
+          import json, sys
+          raw = sys.stdin.read().strip()
+          if raw:
+              data = json.loads(raw)
+              print((data.get("global") or {}).get("imageTag") or "")
+          ' || true)"
+            if [ -n "$live_tag" ]; then
+              TAG="$live_tag"
+            else
+              TAG="$(python3 -c 'import pathlib,re,sys; m=re.search(r"(?m)^\s*imageTag:\s*\"?([^\s\"#]+)\"?", pathlib.Path(f"helm/swiftdrop/values-{sys.argv[1]}.yaml").read_text()); print(m.group(1) if m else "")' "$OVERLAY")"
+            fi
+          fi
+
+          if ! printf '%s' "$TAG" | grep -Eq '^(sha-[0-9a-f]{7,40}|v?[0-9]+\.[0-9]+(\.[0-9]+)?)$'; then
+            printf 'Invalid image tag (%s). Expected an immutable SHA or release tag.\n' "$TAG" >&2
+            exit 1
+          fi
+
+          if [ -n "$INPUT_CHART_VERSION" ]; then
+            if ! printf '%s' "$INPUT_CHART_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+              printf 'Invalid chart version (%s). Expected SemVer.\n' "$INPUT_CHART_VERSION" >&2
+              exit 1
+            fi
+            CHART_REF="oci://ghcr.io/swiftdrop-group09/charts/swiftdrop"
+          else
+            CHART_REF="./helm/swiftdrop"
+          fi
+
+          echo "overlay=$OVERLAY" >> "$GITHUB_OUTPUT"
+          echo "namespace=$NAMESPACE" >> "$GITHUB_OUTPUT"
+          echo "image_tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "chart_ref=$CHART_REF" >> "$GITHUB_OUTPUT"
+          echo "chart_version=$INPUT_CHART_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Pre-flight check namespace and external secrets
+        env:
+          OVERLAY: ${{ steps.target.outputs.overlay }}
+          NAMESPACE: ${{ steps.target.outputs.namespace }}
+          TAG: ${{ steps.target.outputs.image_tag }}
+          CHART_REF: ${{ steps.target.outputs.chart_ref }}
+          CHART_VERSION: ${{ steps.target.outputs.chart_version }}
+        run: |
+          kubectl get namespace "$NAMESPACE" >/dev/null
+          rendered="$(mktemp)"
+          trap 'rm -f "$rendered"' EXIT
+
+          set -- template swiftdrop "$CHART_REF" \
+            --namespace "$NAMESPACE" \
+            -f "./helm/swiftdrop/values-${OVERLAY}.yaml" \
+            --set-string "global.imageTag=${TAG}"
+          if [ -n "$CHART_VERSION" ]; then
+            set -- "$@" --version "$CHART_VERSION"
+          fi
+          helm "$@" > "$rendered"
+
+          required_secrets="$(python3 - "$rendered" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          text = Path(sys.argv[1]).read_text()
+          secrets = set()
+          for pattern in (
+              r"(?m)^\s*(?:-\s*)?secretKeyRef:\s*\n\s*name:\s*['\"]?([^'\"\s#]+)['\"]?",
+              r"(?m)^\s*(?:-\s*)?secretRef:\s*\n\s*name:\s*['\"]?([^'\"\s#]+)['\"]?",
+              r"(?m)^\s*(?:-\s*)?secretName:\s*['\"]?([^'\"\s#]+)['\"]?",
+          ):
+              for match in re.finditer(pattern, text):
+                  secrets.add(match.group(1))
+          for block in re.finditer(r"(?m)^(\s*)imagePullSecrets:\s*\n((?:\1[ \t]+-.*\n)+)", text):
+              for match in re.finditer(r"name:\s*['\"]?([^'\"\s#]+)['\"]?", block.group(2)):
+                  secrets.add(match.group(1))
+          for secret in sorted(secrets):
+              print(secret)
+          PY
+          )"
+
+          test -n "$required_secrets"
+          for secret in $required_secrets; do
+            kubectl get secret "$secret" -n "$NAMESPACE" >/dev/null
           done
 
-      - name: Gateway health check
-        if: env.GATEWAY_HEALTH_URL != ''
+      - name: Deploy with Helm
+        env:
+          OVERLAY: ${{ steps.target.outputs.overlay }}
+          NAMESPACE: ${{ steps.target.outputs.namespace }}
+          TAG: ${{ steps.target.outputs.image_tag }}
+          CHART_REF: ${{ steps.target.outputs.chart_ref }}
+          CHART_VERSION: ${{ steps.target.outputs.chart_version }}
+        run: |
+          set -- upgrade --install swiftdrop "$CHART_REF" \
+            --namespace "$NAMESPACE" \
+            -f "./helm/swiftdrop/values-${OVERLAY}.yaml" \
+            --set-string "global.imageTag=${TAG}" \
+            --history-max 10 \
+            --wait --timeout 5m
+          if [ -n "$CHART_VERSION" ]; then
+            set -- "$@" --version "$CHART_VERSION"
+          fi
+          helm "$@"
+
+      - name: Verify Gateway health and a safe tracking request
         env:
           GATEWAY_HEALTH_URL: ${{ secrets.GATEWAY_HEALTH_URL }}
-        run: curl --fail --silent --show-error --retry 5 --retry-delay 5 "${GATEWAY_HEALTH_URL}"
+        run: |
+          test -n "$GATEWAY_HEALTH_URL"
+          curl --fail --silent --show-error --retry 5 --retry-delay 5 "$GATEWAY_HEALTH_URL" >/dev/null
+          origin="${GATEWAY_HEALTH_URL%/health}"
+          result="$(mktemp)"
+          trap 'rm -f "$result"' EXIT
+          status="$(curl --silent --show-error --max-time 15 --output "$result" --write-out '%{http_code}' \
+            "$origin/api/v1/parcels/track/TRK-000000-00")"
+          test "$status" = 404
+          python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["code"] == "not_found"' "$result"
+
+      - name: Capture sanitized rollout diagnostics
+        if: failure() && steps.target.outputs.namespace != ''
+        env:
+          NAMESPACE: ${{ steps.target.outputs.namespace }}
+        run: python3 scripts/kubernetes_diagnostics.py --namespace "$NAMESPACE" --output rollout-diagnostics.json
+
+      - name: Upload rollout diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rollout-diagnostics-${{ github.run_id }}
+          path: rollout-diagnostics.json
+          if-no-files-found: ignore
+
+      - name: Rollback failed Helm release
+        if: failure() && steps.target.outputs.namespace != ''
+        env:
+          NAMESPACE: ${{ steps.target.outputs.namespace }}
+        run: |
+          prev_rev="$(helm history swiftdrop -n "$NAMESPACE" -o json | python3 -c '
+          import json, sys
+          history = json.load(sys.stdin)
+          deployed = [r["revision"] for r in history[:-1] if r.get("status") == "deployed"]
+          print(deployed[-1] if deployed else "")
+          ')"
+          if [ -n "$prev_rev" ]; then
+            helm rollback swiftdrop "$prev_rev" --namespace "$NAMESPACE" --wait --timeout 5m
+          fi

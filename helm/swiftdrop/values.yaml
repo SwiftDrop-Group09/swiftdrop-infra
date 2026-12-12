@@ -1,0 +1,198 @@
+global:
+  imagePrefix: "swiftdrop/"
+  imageTag: "local"
+  imagePullPolicy: IfNotPresent
+  imagePullSecrets:
+    - name: ghcr-pull-secret
+
+web:
+  enabled: true
+
+outboxRelay:
+  enabled: true
+
+migrations:
+  enabled: true
+  activeDeadlineSeconds: 180
+  backoffLimit: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 96Mi
+    limits:
+      cpu: 500m
+      memory: 384Mi
+
+secrets:
+  identity: identity-secrets
+  identitySigning: identity-signing
+  delivery: delivery-secrets
+  merchant: merchant-secrets
+  notifications: notifications-secrets
+  notificationWorkloadTokens: notification-workload-tokens
+  rabbitmq: rabbitmq-secrets
+  deliveryRelay: delivery-relay-secrets
+  identityMigration: identity-migration-secrets
+  deliveryMigration: delivery-migration-secrets
+  merchantMigration: merchant-migration-secrets
+  notificationsMigration: notifications-migration-secrets
+
+ingress:
+  enabled: true
+  className: nginx
+  host: swiftdrop.local
+  sslRedirect: false
+  exposeGraphql: true
+  exposeHealth: false
+  tls:
+    enabled: true
+    hosts:
+      - swiftdrop.local
+    secretName: swiftdrop-local-tls
+
+services:
+  identity:
+    replicas: 1
+    image:
+      name: identity
+    signingSecret:
+      enabled: true
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+    config:
+      ASPNETCORE_ENVIRONMENT: Production
+      DOTNET_ENVIRONMENT: Production
+      Kestrel__Endpoints__Http__Url: http://0.0.0.0:8080
+      Identity__Tokens__Issuer: https://identity.swiftdrop.invalid
+      Identity__Tokens__Audience: swiftdrop-api-local
+      Identity__Google__WebClientIds__0: REPLACE_WITH_WEB_CLIENT_ID
+      Identity__Google__AndroidClientIds__0: REPLACE_WITH_ANDROID_CLIENT_ID
+      Identity__Browser__AllowedOrigins__0: https://app.swiftdrop.example.com
+
+  delivery:
+    replicas: 1
+    image:
+      name: delivery
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+    config:
+      ASPNETCORE_ENVIRONMENT: Production
+      DOTNET_ENVIRONMENT: Production
+      Kestrel__Endpoints__Http__Url: http://0.0.0.0:8080
+      Kestrel__Endpoints__Grpc__Url: http://0.0.0.0:8081
+      Operations__TimeZone: Asia/Colombo
+      Identity__Tokens__Issuer: https://identity.swiftdrop.invalid
+      Identity__Tokens__Audience: swiftdrop-api-local
+      Identity__Tokens__JwksUrl: http://identity-service:8080/.well-known/jwks.json
+      Identity__Tokens__AllowInsecureJwks: "true"
+
+  merchant:
+    replicas: 1
+    image:
+      name: merchant
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+    config:
+      ASPNETCORE_ENVIRONMENT: Production
+      DOTNET_ENVIRONMENT: Production
+      Kestrel__Endpoints__Http__Url: http://0.0.0.0:8080
+      Identity__Tokens__Issuer: https://identity.swiftdrop.invalid
+      Identity__Tokens__Audience: swiftdrop-api-local
+      Identity__Tokens__JwksUrl: http://identity-service:8080/.well-known/jwks.json
+
+  deliveryOutboxRelay:
+    replicas: 1
+    image:
+      name: delivery-outbox-relay
+    environment: Production
+    resources:
+      requests:
+        cpu: 50m
+        memory: 96Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+
+  notificationWorker:
+    replicas: 1
+    image:
+      name: notification-worker
+    workloadTokensSecret:
+      enabled: true
+    brokerPasswordEnvName: Notification__Broker__Password
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+    config:
+      ASPNETCORE_ENVIRONMENT: Production
+      DOTNET_ENVIRONMENT: Production
+      Kestrel__Endpoints__Http__Url: http://0.0.0.0:8080
+      Notification__Broker__Host: rabbitmq
+      Notification__Broker__Username: worker_bus
+      Notification__ServiceEndpoints__Merchant: http://merchant-service:8080/
+      Notification__ServiceEndpoints__Delivery: http://delivery-service:8080/
+      Identity__Tokens__Issuer: https://identity.swiftdrop.invalid
+      Identity__Tokens__JwksUrl: http://identity-service:8080/.well-known/jwks.json
+
+  gateway:
+    replicas: 1
+    image:
+      name: gateway
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+    config:
+      ASPNETCORE_ENVIRONMENT: Production
+      DOTNET_ENVIRONMENT: Production
+      Kestrel__Endpoints__Http__Url: http://0.0.0.0:8080
+      Web__Origin: https://swiftdrop.local
+
+  web:
+    replicas: 1
+    image:
+      name: web
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+
+rabbitmq:
+  replicas: 1
+  image: rabbitmq:4-management
+  imagePullPolicy: IfNotPresent
+  storage: 1Gi
+  storageClassName: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+

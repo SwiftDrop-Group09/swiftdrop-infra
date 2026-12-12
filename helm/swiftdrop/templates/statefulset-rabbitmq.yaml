@@ -1,0 +1,110 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq
+  labels:
+    {{- include "swiftdrop.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "swiftdrop.selectorLabels" (dict "app" "rabbitmq") | nindent 4 }}
+  ports:
+    - name: amqp
+      port: 5672
+      targetPort: amqp
+    - name: management
+      port: 15672
+      targetPort: management
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rabbitmq
+  labels:
+    {{- include "swiftdrop.labels" . | nindent 4 }}
+spec:
+  serviceName: rabbitmq
+  replicas: {{ .Values.rabbitmq.replicas }}
+  selector:
+    matchLabels:
+      {{- include "swiftdrop.selectorLabels" (dict "app" "rabbitmq") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "swiftdrop.podLabels" (dict "root" . "app" "rabbitmq") | nindent 8 }}
+      annotations:
+        checksum/bootstrap: {{ include (print $.Template.BasePath "/rabbitmq-bootstrap-cm.yaml") . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: rabbitmq
+          image: {{ .Values.rabbitmq.image | quote }}
+          imagePullPolicy: {{ .Values.rabbitmq.imagePullPolicy }}
+          ports:
+            - name: amqp
+              containerPort: 5672
+            - name: management
+              containerPort: 15672
+          env:
+            - name: RABBITMQ_NODENAME
+              value: rabbit@rabbitmq-0
+            - name: RABBITMQ_DEFAULT_USER
+              value: local_admin
+            - name: RABBITMQ_DEFAULT_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.rabbitmq }}
+                  key: RABBITMQ_DEFAULT_PASS
+            - name: RABBITMQ_ERLANG_COOKIE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.rabbitmq }}
+                  key: RABBITMQ_ERLANG_COOKIE
+            - name: DELIVERY_BROKER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.rabbitmq }}
+                  key: DELIVERY_BROKER_PASSWORD
+            - name: WORKER_BROKER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.rabbitmq }}
+                  key: WORKER_BROKER_PASSWORD
+          lifecycle:
+            postStart:
+              exec:
+                command: ["/bin/sh", "/config/bootstrap-users.sh"]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/rabbitmq
+            - name: broker-bootstrap
+              mountPath: /config
+              readOnly: true
+          readinessProbe:
+            exec:
+              command: ["rabbitmq-diagnostics", "-q", "ping"]
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["rabbitmq-diagnostics", "-q", "ping"]
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.rabbitmq.resources | nindent 12 }}
+      volumes:
+        - name: broker-bootstrap
+          configMap:
+            name: rabbitmq-bootstrap
+            defaultMode: 0555
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- if .Values.rabbitmq.storageClassName }}
+        storageClassName: {{ .Values.rabbitmq.storageClassName | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.rabbitmq.storage | quote }}
+

@@ -1,0 +1,79 @@
+# Staging overrides (pentest-vm / Vercel SPA).
+# - outboxRelay.enabled & migrations.enabled require delivery-relay-secrets & *-migration-secrets on pentest-vm.
+# - identity runs in Development so antiforgery/CSRF cookies accept Vercel's HTTP upstream proxy.
+# - delivery & merchant run in Testing so internal cluster gRPC works over cleartext HTTP/2.
+global:
+  imagePrefix: "ghcr.io/swiftdrop-group09/swiftdrop-"
+  imageTag: "sha-58ceb54"
+  imagePullPolicy: IfNotPresent
+
+web:
+  enabled: false
+
+outboxRelay:
+  enabled: true
+
+migrations:
+  enabled: true
+
+ingress:
+  host: ""
+  sslRedirect: false
+  exposeGraphql: false
+  exposeHealth: true
+  tls:
+    enabled: false
+
+services:
+  identity:
+    signingSecret:
+      enabled: false
+    config:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
+      DOTNET_ENVIRONMENT: Development
+      Identity__Tokens__Issuer: https://identity.swiftdrop.invalid
+      Identity__Browser__AllowedOrigins__0: https://swiftdropdelivery.vercel.app
+      Identity__Browser__AllowedOrigins__1: https://app.swiftdrop.example.com
+      Identity__Google__WebClientIds__0: 600343962704-t82h7laj691ebm5j2dt3uhv1bbhbt113.apps.googleusercontent.com
+      Identity__Google__AndroidClientIds__0: 600343962704-t82h7laj691ebm5j2dt3uhv1bbhbt113.apps.googleusercontent.com
+
+  delivery:
+    config:
+      ASPNETCORE_ENVIRONMENT: Testing
+      DOTNET_ENVIRONMENT: Testing
+      Broker__Host: rabbitmq
+      Broker__Username: delivery_bus
+      Identity__Tokens__Issuer: https://identity.swiftdrop.invalid
+      Identity__Tokens__AllowInsecureJwks: "true"
+      MerchantIntegration__AllowInsecureTransport: "true"
+
+  merchant:
+    config:
+      ASPNETCORE_ENVIRONMENT: Testing
+      DOTNET_ENVIRONMENT: Testing
+      Identity__Tokens__Issuer: https://identity.swiftdrop.invalid
+      Merchant__Orders__Delivery__Client: Grpc
+      Merchant__Orders__Delivery__Address: http://delivery-service:8081
+      Merchant__Orders__Delivery__AllowInsecureTransport: "true"
+
+  notificationWorker:
+    workloadTokensSecret:
+      enabled: false
+    brokerPasswordEnvName: Broker__Password
+    config:
+      Identity__Tokens__Issuer: https://identity.swiftdrop.invalid
+      Broker__Host: rabbitmq
+      Broker__Username: worker_bus
+      Delivery__BaseUrl: http://delivery-service:8080
+      Merchant__BaseUrl: http://merchant-service:8080
+      Notification__Broker__Host: null
+      Notification__Broker__Username: null
+      Notification__ServiceEndpoints__Delivery: null
+      Notification__ServiceEndpoints__Merchant: null
+
+  gateway:
+    config:
+      Kestrel__Limits__MaxRequestHeaderFieldSize: "65536"
+      Kestrel__Limits__MaxRequestHeadersTotalSize: "131072"
+      Web__Origin: http://api-staging.swiftdrop.example.com

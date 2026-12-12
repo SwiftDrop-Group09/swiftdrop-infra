@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rabbitmq-bootstrap
+  labels:
+    {{- include "swiftdrop.labels" . | nindent 4 }}
+data:
+  bootstrap-users.sh: |
+{{ .Files.Get "files/rabbitmq-bootstrap.sh" | indent 4 }}
+

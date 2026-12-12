@@ -1,0 +1,10 @@
+{{- include "swiftdrop.guardProductionSecurity" (dict "service" "identity-service" "config" .Values.services.identity.config) -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: identity-config
+  labels:
+    {{- include "swiftdrop.labels" . | nindent 4 }}
+data:
+  {{- include "swiftdrop.configMapData" .Values.services.identity.config }}
+
