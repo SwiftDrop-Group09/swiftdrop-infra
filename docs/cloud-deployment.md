@@ -87,13 +87,21 @@ helm rollback swiftdrop <REVISION> -n swiftdrop-staging --wait --timeout 5m
 
 ## 5. Configure GitHub Actions CD (`infra-cd.yml`)
 
+`infra-cd.yml` deploys via `helm upgrade --install swiftdrop ./helm/swiftdrop` after pre-flight checking that the target Namespace and every external Secret referenced by the overlay exist. On failure, it captures sanitized rollout diagnostics (`scripts/kubernetes_diagnostics.py`) before rolling back to the previous deployed Helm revision (if one exists).
+
 In `SwiftDrop-Group09/swiftdrop-infra` GitHub repository settings:
-1. Create two Environments: `staging` and `production`.
-2. In each environment, add secrets:
-   - `KUBECONFIG`: Contents of `/etc/rancher/k3s/k3s.yaml` with `127.0.0.1` replaced by the VM's public IP (ensure the kubeconfig identity has `secrets` CRUD RBAC in the target namespace for Helm release storage).
+1. Create the `staging` Environment (`production` is optional for future second-cluster expansion).
+2. Add environment secrets:
+   - `KUBECONFIG`: Contents of `/etc/rancher/k3s/k3s.yaml` with `127.0.0.1` replaced by the VM's public IP (ensure the kubeconfig identity has `secrets` CRUD RBAC in `swiftdrop-staging` for Helm release storage).
    - `GATEWAY_HEALTH_URL`: e.g. `http://api.swiftdrop.example.com/health` (or `http://<VM_PUBLIC_IP>/health` with Host header).
-3. **Automatic Staging CD**: In `SwiftDrop-Group09/swiftdrop-backend` secrets, add `INFRA_DISPATCH_TOKEN` (a fine-grained PAT with `Contents: Read` and `Actions: Write` / `Metadata: Read` on `swiftdrop-infra`) so pushing to `main` automatically dispatches `infra-cd.yml` to `staging`.
-4. **Manual / Production CD**: Run **Actions → Infra CD → Run workflow**, select `staging` or `production`, and enter the immutable image tag from `backend-images.yml` (e.g., `sha-99dbc98`).
+3. **Branching & Release Flow (`dev` → `main`)**:
+   - **`dev` branch**: integration-only (`backend-ci.yml` / `infra-ci.yml` validation, no GHCR push or cluster deployment).
+   - **`main` branch (`swiftdrop-backend`)**: merging `dev` → `main` builds and pushes `sha-<7hex>` + `latest` to GHCR and dispatches `infra-cd.yml` (`INFRA_DISPATCH_TOKEN` secret) to deploy to **`staging`** (`swiftdrop-staging`).
+   - **`main` branch (`swiftdrop-infra`, `helm/**` changes)**: `helm-publish.yml` packages and pushes `oci://ghcr.io/swiftdrop-group09/charts/swiftdrop:<version>-main.<run>` to GHCR, and `infra-cd.yml` deploys chart updates to `staging` while preserving the running `global.imageTag`.
+   - **Git Release Tags (`v1.3.0`, `v1.3`)**:
+     - Tagging `swiftdrop-backend` builds SemVer GHCR images (`:v1.3.0`) and dispatches `infra-cd.yml` to `staging`.
+     - Tagging `swiftdrop-infra` publishes `oci://ghcr.io/swiftdrop-group09/charts/swiftdrop:1.3.0` (`helm-publish.yml`) and deploys `:v1.3.0` images to `staging` (`infra-cd.yml`).
+4. **Manual / OCI CD**: Run **Actions → Infra CD → Run workflow**, choose `staging` (or `production`), leave `image_tag` blank to keep the currently deployed tag (or enter `sha-...` / `v1.3.0`), and optionally specify `chart_version` to deploy a packaged OCI chart from GHCR.
 
 ---
 

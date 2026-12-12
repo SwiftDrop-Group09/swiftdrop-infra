@@ -1,5 +1,5 @@
 # Staging overrides (pentest-vm / Vercel SPA).
-# - outboxRelay.enabled & migrations.enabled stay false until dev secrets/images are promoted.
+# - outboxRelay.enabled & migrations.enabled require delivery-relay-secrets & *-migration-secrets on pentest-vm.
 # - identity runs in Development so antiforgery/CSRF cookies accept Vercel's HTTP upstream proxy.
 # - delivery & merchant run in Testing so internal cluster gRPC works over cleartext HTTP/2.
 global:
@@ -11,10 +11,10 @@ web:
   enabled: false
 
 outboxRelay:
-  enabled: false
+  enabled: true
 
 migrations:
-  enabled: false
+  enabled: true
 
 ingress:
   host: ""
