@@ -13,8 +13,8 @@ outboxRelay:
 
 migrations:
   enabled: true
-  activeDeadlineSeconds: 180
-  backoffLimit: 1
+  activeDeadlineSeconds: 360
+  backoffLimit: 2
   resources:
     requests:
       cpu: 50m
