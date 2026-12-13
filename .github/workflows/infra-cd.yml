@@ -247,7 +247,7 @@ jobs:
             -f "./helm/swiftdrop/values-${OVERLAY}.yaml" \
             --set-string "global.imageTag=${TAG}" \
             --history-max 10 \
-            --wait --timeout 5m
+            --wait --timeout 8m
           if [ -n "$CHART_VERSION" ]; then
             set -- "$@" --version "$CHART_VERSION"
           fi
@@ -293,5 +293,5 @@ jobs:
           print(deployed[-1] if deployed else "")
           ')"
           if [ -n "$prev_rev" ]; then
-            helm rollback swiftdrop "$prev_rev" --namespace "$NAMESPACE" --wait --timeout 5m
+            helm rollback swiftdrop "$prev_rev" --namespace "$NAMESPACE" --wait --timeout 8m
           fi
